@@ -1,0 +1,73 @@
+# Local development.
+#   docker compose up -d postgres          database only; run the app from source
+#   docker compose --profile app up        everything in containers
+name: pickup
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pickup
+      POSTGRES_PASSWORD: pickup
+      POSTGRES_DB: pickup
+    ports: ["127.0.0.1:5460:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pickup"]
+      interval: 3s
+      retries: 20
+
+  # In-memory database for the test suite: docker compose --profile test up -d --wait postgres-test
+  postgres-test:
+    profiles: [test]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pickup
+      POSTGRES_PASSWORD: pickup
+      POSTGRES_DB: pickup
+    command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200
+    tmpfs: [/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5461:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pickup"]
+      interval: 1s
+      retries: 30
+
+  migrate: &backend
+    profiles: [app]
+    build: ./backend
+    env_file: .env
+    environment: &env
+      DATABASE_URL: postgresql://pickup:pickup@postgres:5432/pickup
+      APP_URL: http://localhost:${WEB_PORT:-3000}
+      FRONTEND_URL: http://localhost:${WEB_PORT:-3000}
+      BACKEND_URL: http://localhost:${API_PORT:-8000}
+      GOOGLE_REDIRECT_URI: http://localhost:${WEB_PORT:-3000}/api/integrations/gmail/callback
+    command: alembic upgrade head
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 75
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *backend
+    command: python -m app.workers.tasks
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    profiles: [app]
+    build: ./frontend
+    environment:
+      API_ORIGIN: http://api:8000
+      PUBLIC_BACKEND_URL: http://localhost:${API_PORT:-8000}
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

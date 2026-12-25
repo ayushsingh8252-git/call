@@ -1,0 +1,114 @@
+# Production on one server: Caddy (HTTPS), web, API, worker, Postgres, daily backups.
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+name: pickup-prod
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 20m, max-file: "5" }
+
+x-backend: &backend
+  build: ./backend
+  image: pickup-backend
+  restart: unless-stopped
+  env_file: ${ENV_FILE:-.env.production}
+  environment:
+    APP_ENV: production
+    APP_URL: https://${DOMAIN:?Set DOMAIN in .env.production}
+    FRONTEND_URL: https://${DOMAIN}
+    BACKEND_URL: https://${DOMAIN}
+    GOOGLE_REDIRECT_URI: https://${DOMAIN}/api/integrations/gmail/callback
+    DATABASE_URL: postgresql://pickup:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@postgres:5432/pickup
+    # Only Caddy can reach the API, so its X-Forwarded-For can be trusted for rate limits.
+    FORWARDED_ALLOW_IPS: "*"
+  logging: *logging
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_started }
+    logging: *logging
+
+  web:
+    build: ./frontend
+    image: pickup-frontend
+    restart: unless-stopped
+    environment:
+      API_ORIGIN: http://api:8000
+      PUBLIC_BACKEND_URL: https://${DOMAIN}
+    logging: *logging
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: alembic upgrade head
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *backend
+    command: python -m app.workers.tasks
+    # Lets a job finish when the container is stopped.
+    stop_grace_period: 60s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pickup
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: pickup
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pickup"]
+      interval: 5s
+      retries: 20
+    logging: *logging
+
+  # One dump a day into ./backups. Nothing is ever deleted: choose your own retention, and copy
+  # the files off this server.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["./backups:/backups"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          file=/backups/pickup-$$(date -u +%Y%m%dT%H%M%SZ).dump
+          pg_dump -h postgres -U pickup -Fc pickup > "$$file.part" && mv "$$file.part" "$$file" || echo "backup failed" >&2
+          sleep 86400
+        done
+    # After the migrations, so that the first dump of a new install is not empty.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy-data:
+  caddy-config:
