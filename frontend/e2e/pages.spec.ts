@@ -97,3 +97,35 @@ test("Ctrl K jumps between pages, and the board moves a lead by dragging", async
   await page.mouse.up();
   await expect.poll(async () => (await call(page, ws, "GET", "/leads")).items[0].status).toBe("won");
 });
+
+test("the dashboard: finish work, undo it, look at a lead, and open the leads behind a figure", async ({ page }) => {
+  const ws = await signIn(page);
+  await call(page, ws, "PUT", "/integrations/ai/gemini", { api_key: "stub-key-123456" });
+  await fillEnquiry(page, {}, false);
+  await expect(page.locator('[data-event="handover.created"]')).toBeVisible();
+  await page.goto("/overview");
+  await expect(page.getByRole("heading", { name: "Rahul Sharma is waiting for you" })).toBeVisible();
+  const todo = page.getByRole("region", { name: /To do now/ });
+  await todo.getByRole("button", { name: "Mark Rahul Sharma done" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "You are all caught up" })).toBeVisible();
+  await expect.poll(async () => (await call(page, ws, "GET", "/handovers")).items.length).toBe(0);
+  await todo.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("heading", { name: "Rahul Sharma is waiting for you" })).toBeVisible();
+  await expect.poll(async () => (await call(page, ws, "GET", "/handovers")).items.length).toBe(1);
+
+  // A lead opens beside the page, has its own address, and Back closes it.
+  await todo.getByRole("button", { name: "See everything" }).click();
+  const peek = page.getByRole("dialog", { name: "Lead" });
+  await expect(peek.getByRole("heading", { name: "Rahul Sharma" })).toBeVisible();
+  await peek.getByLabel("Status").selectOption("won");
+  await expect.poll(async () => (await call(page, ws, "GET", "/leads")).items[0].status).toBe("won");
+  await expect(page).toHaveURL(/overview\?lead=/);
+  await page.goBack();
+  await expect(peek).toBeHidden();
+  await expect(page).toHaveURL(/overview$/);
+
+  await page.getByRole("list", { name: "From new lead to sale" }).getByRole("link", { name: /Won/ }).click();
+  await expect(page.getByRole("button", { name: "Last 7 days. Show leads from any time" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Rahul Sharma" })).toBeVisible();
+  expect(consoleErrors(page)).toEqual([]);
+});

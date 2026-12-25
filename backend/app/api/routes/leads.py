@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 
 from app.api import serializers as out
+from app.api.periods import local_now, starts
 from app.core.permissions import Agent, Viewer
 from app.database.models import (
     ACTIVE_CALLS,
@@ -40,9 +41,28 @@ from app.services.orchestration.steps import initial_steps, set_step
 from app.services.voice.eligibility import is_suppressed
 
 router = APIRouter(prefix="/leads", tags=["leads"])
-Filter = Literal["all", "hot", "warm", "cold", "needs_review", "awaiting_call", "call_completed", "human_follow_up"]
+Filter = Literal["all", "hot", "warm", "cold", "needs_review", "awaiting_call", "call_completed", "human_follow_up",
+                 "qualified", "called", "won"]
 AWAITING = [RunState.CHECKING_CALL_ELIGIBILITY, RunState.WAITING_FOR_CONFIGURATION, RunState.WAITING_FOR_APPROVAL,
             RunState.CALL_QUEUED, RunState.CALL_INITIATING, RunState.CALL_IN_PROGRESS]
+
+
+
+def matches(filter: Filter) -> list[ColumnElement[bool]]:
+    """Shared with the dashboard, so a figure there and the list it opens always agree."""
+    if filter in ("hot", "warm", "cold", "needs_review"):
+        return [Lead.temperature == filter.upper()]
+    if filter == "qualified":
+        return [Lead.temperature.in_(["HOT", "WARM"])]
+    if filter == "awaiting_call":
+        return [exists().where(AgentRun.lead_id == Lead.id, AgentRun.state.in_(AWAITING))]
+    if filter == "called":
+        return [exists().where(VoiceCall.lead_id == Lead.id, VoiceCall.initiated_at.is_not(None))]
+    if filter == "call_completed":
+        return [exists().where(VoiceCall.lead_id == Lead.id, VoiceCall.status == CallStatus.COMPLETED)]
+    if filter in ("human_follow_up", "won"):
+        return [Lead.status == filter]
+    return []
 
 
 class LeadPatch(BaseModel):
@@ -68,16 +88,15 @@ class FollowUpIn(BaseModel):
 
 @router.get("")
 async def list_leads(ctx: Viewer, filter: Filter = "all", q: str = Query("", max_length=100),
+                     days: int | None = Query(None, ge=1, le=90, description="Leads that arrived in the last N days"),
+                     day: date | None = Query(None, description="Leads with an enquiry on this day"),
                      limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
-    where: list[Any] = [Lead.workspace_id == ctx.ws_id, Lead.deleted_at.is_(None)]
-    if filter in ("hot", "warm", "cold", "needs_review"):
-        where.append(Lead.temperature == filter.upper())
-    elif filter == "awaiting_call":
-        where.append(exists().where(AgentRun.lead_id == Lead.id, AgentRun.state.in_(AWAITING)))
-    elif filter == "call_completed":
-        where.append(exists().where(VoiceCall.lead_id == Lead.id, VoiceCall.status == CallStatus.COMPLETED))
-    elif filter == "human_follow_up":
-        where.append(Lead.status == "human_follow_up")
+    where: list[Any] = [Lead.workspace_id == ctx.ws_id, Lead.deleted_at.is_(None), *matches(filter)]
+    now = local_now(ctx)
+    if days:
+        where.append(Lead.created_at >= starts(now, days))
+    if day:
+        where.append(exists().where(Enquiry.lead_id == Lead.id, func.date(func.timezone(str(now.tzinfo), Enquiry.created_at)) == day))
     if q:
         like = f"%{q}%"
         where.append(or_(Lead.name.ilike(like), Lead.email.ilike(like), Lead.phone.ilike(like), Lead.enquiry.ilike(like)))

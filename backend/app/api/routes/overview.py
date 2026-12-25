@@ -1,32 +1,27 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter
-from sqlalchemy import func, select
+from fastapi import APIRouter, Query
+from sqlalchemy import func, select, true
 
 from app.api import serializers as out
+from app.api.periods import local_now, starts
+from app.api.routes.leads import Filter, matches
 from app.core.permissions import Viewer
 from app.database.models import (
     AgentEvent,
     AgentRun,
-    CallStatus,
     Enquiry,
-    FollowUp,
     Heartbeat,
     HumanHandover,
     Lead,
     LeadAnalysis,
     LlmUsage,
-    VoiceCall,
 )
-from app.events.publisher import serialize_event
-from app.schemas.settings import WorkspaceSettings
 from app.services.provider_config import get_integration, get_llms, get_voice
 
 router = APIRouter(tags=["overview"])
-DAYS = 14
 
 
 @router.get("/status")
@@ -52,57 +47,60 @@ async def status(ctx: Viewer):
     active = await db.scalar(select(func.count()).select_from(AgentRun).where(
         AgentRun.workspace_id == ctx.ws_id, AgentRun.finished_at.is_(None)))
     last = await db.scalar(select(func.max(AgentEvent.created_at)).where(AgentEvent.workspace_id == ctx.ws_id))
-    people = await db.scalar(select(func.count()).select_from(HumanHandover).where(
-        HumanHandover.workspace_id == ctx.ws_id, HumanHandover.status == "open"))
+    people = await db.scalar(select(func.count()).select_from(HumanHandover).join(Lead, Lead.id == HumanHandover.lead_id).where(
+        HumanHandover.workspace_id == ctx.ws_id, HumanHandover.status == "open", Lead.deleted_at.is_(None)))
     return {"ai": ai, "email": email, "active_runs": active, "needs_person": people, "last_event_at": out.iso(last),
             "voice": {"state": "ok", "label": "Sarvam ready"} if not voice.problem else
                      {"state": "setup", "label": "Not configured" if voice.missing else "Switched off"}}
 
 
+STAGES: tuple[tuple[str, Filter], ...] = (
+    ("leads", "all"), ("qualified", "qualified"), ("called", "called"), ("answered", "call_completed"), ("won", "won"))
+
+
 @router.get("/overview")
-async def overview(ctx: Viewer):
+async def overview(ctx: Viewer, days: int = Query(7, ge=1, le=90)):
+    """`days` counts today, so 1 means today. Each period is compared with the one before it, up to the same time of day."""
     db, ws = ctx.db, ctx.ws_id
+    now = local_now(ctx)
+    start, back = starts(now, days), timedelta(days=days)
+    live = (Lead.workspace_id == ws, Lead.deleted_at.is_(None))
 
     async def count(model, *where) -> int:
         return await db.scalar(select(func.count()).select_from(model).where(model.workspace_id == ws, *where)) or 0
 
-    async def groups(column, *where) -> dict[str, int]:
-        rows = await db.execute(select(column, func.count()).where(*where).group_by(column))
-        return {str(k): n for k, n in rows if k is not None}
+    async def stages(begin: datetime, end: datetime) -> list[int]:
+        """Of the leads that arrived in this period, how many got this far."""
+        columns = [func.count().filter(true(), *matches(f)) for _, f in STAGES]
+        return list((await db.execute(select(*columns).select_from(Lead).where(*live, Lead.created_at >= begin, Lead.created_at < end))).one())
 
-    live = (Lead.workspace_id == ws, Lead.deleted_at.is_(None))
+    reached, before = await stages(start, now), await stages(start - back, now - back)
+    temperatures = await db.execute(select(Lead.temperature, func.count()).where(
+        *live, Lead.created_at >= start, Lead.temperature.is_not(None)).group_by(Lead.temperature))
     spend = (await db.execute(select(func.count(), func.coalesce(func.sum(LlmUsage.input_tokens + LlmUsage.output_tokens), 0),
                                      func.coalesce(func.sum(LlmUsage.cost_usd), 0.0)).where(LlmUsage.workspace_id == ws))).one()
     leads = await db.scalars(select(Lead).where(*live).order_by(Lead.created_at.desc()).limit(6))
-    events = await db.scalars(select(AgentEvent).where(AgentEvent.workspace_id == ws).order_by(AgentEvent.id.desc()).limit(10))
-    # Days as the business sees them, with the empty ones filled in.
-    zone = WorkspaceSettings.model_validate(ctx.workspace.settings).timezone
-    today = datetime.now(ZoneInfo(zone)).date()
-    day = func.date(func.timezone(zone, Enquiry.created_at))
-    seen = {(d, s): n for d, s, n in await db.execute(
-        select(day, Enquiry.source, func.count()).where(
-            Enquiry.workspace_id == ws, Enquiry.created_at > datetime.now(UTC) - timedelta(days=DAYS + 1)).group_by(day, Enquiry.source))}
-    dates = [today - timedelta(days=DAYS - 1 - i) for i in range(DAYS)]
+    # Enquiries by day, or by hour when the period is today, with the empty ones filled in.
+    unit, size = ("hour", timedelta(hours=1)) if days == 1 else ("day", timedelta(days=1))
+    slot = func.date_trunc(unit, func.timezone(str(now.tzinfo), Enquiry.created_at))
+    seen = {(at, source): n for at, source, n in await db.execute(select(slot, Enquiry.source, func.count()).where(
+        Enquiry.workspace_id == ws, Enquiry.created_at >= start).group_by(slot, Enquiry.source))}
+    first = start.replace(tzinfo=None)
+    slots = [first + size * i for i in range(24 if days == 1 else days)]
     # From arrival to a verdict. Runs that waited for a key count too, so the median is used.
     speed = await db.scalar(select(func.percentile_cont(0.5).within_group(
         func.extract("epoch", LeadAnalysis.created_at - AgentRun.created_at))).select_from(LeadAnalysis).join(
-        AgentRun, AgentRun.id == LeadAnalysis.run_id).where(LeadAnalysis.workspace_id == ws))
+        AgentRun, AgentRun.id == LeadAnalysis.run_id).where(LeadAnalysis.workspace_id == ws, LeadAnalysis.created_at >= start))
     return {
-        "daily": [{"date": d.isoformat(), "website": seen.get((d, "website_form"), 0), "email": seen.get((d, "email"), 0)} for d in dates],
+        "days": days,
+        "stages": [{"key": key, "filter": f, "count": n, "before": b}
+                   for (key, f), n, b in zip(STAGES, reached, before, strict=True)],
+        "unit": unit,
+        "series": [{"at": at.isoformat(), "website": seen.get((at, "website_form"), 0), "email": seen.get((at, "email"), 0)} for at in slots],
         "median_seconds_to_qualify": round(float(speed), 1) if speed is not None else None,
-        "metrics": {
-            "enquiries": await count(Enquiry),
-            "website_leads": await count(Lead, Lead.source == "website_form", Lead.deleted_at.is_(None)),
-            "email_leads": await count(Lead, Lead.source == "email", Lead.deleted_at.is_(None)),
-            "qualified": await count(Lead, Lead.temperature.in_(["HOT", "WARM"]), Lead.deleted_at.is_(None)),
-            "calls_initiated": await count(VoiceCall, VoiceCall.initiated_at.is_not(None)),
-            "calls_connected": await count(VoiceCall, VoiceCall.status == CallStatus.COMPLETED),
-            "open_handovers": await count(HumanHandover, HumanHandover.status != "resolved"),
-            "pending_follow_ups": await count(FollowUp, FollowUp.status == "open"),
-        },
-        "temperatures": await groups(Lead.temperature, *live),
-        "call_outcomes": await groups(VoiceCall.status, VoiceCall.workspace_id == ws, VoiceCall.initiated_at.is_not(None)),
+        "temperatures": {t: n for t, n in temperatures},
+        "enquiries_ever": await count(Enquiry),
+        "last_enquiry_at": out.iso(await db.scalar(select(func.max(Enquiry.created_at)).where(Enquiry.workspace_id == ws))),
         "ai_usage": {"requests": spend[0], "tokens": int(spend[1]), "cost_usd": round(float(spend[2]), 4)},
         "recent_leads": [out.lead(x) for x in leads],
-        "recent_events": [serialize_event(e) for e in events],
     }

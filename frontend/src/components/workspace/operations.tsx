@@ -95,7 +95,7 @@ export function Feed({ events, className, showLead }: { events: LiveEvent[]; cla
   );
 }
 
-function headline(run: Run): { text: string; tone: string } {
+export function headline(run: Run): { text: string; tone: string } {
   if (run.paused) return { text: "Paused", tone: "text-warn" };
   if (run.error && run.state === "FAILED") return { text: run.error, tone: "text-bad" };
   if (run.wait_reason) return { text: run.wait_reason, tone: "text-warn" };
@@ -105,7 +105,7 @@ function headline(run: Run): { text: string; tone: string } {
   return { text: step?.label ?? words(run.state), tone: "text-accent" };
 }
 
-function Progress({ steps }: { steps: Step[] }) {
+export function Progress({ steps }: { steps: Step[] }) {
   const color = (s: StepStatus) => s === "completed" ? "bg-ink" : s === "running" ? "bg-accent" : s === "failed" ? "bg-bad" : s.startsWith("waiting") ? "bg-warm" : "bg-line";
   return <div aria-hidden className="mt-2.5 flex gap-1">{steps.map((s) => <span key={s.key} className={cn("h-1.5 flex-1 rounded-full transition-colors duration-500", color(s.status))} />)}</div>;
 }

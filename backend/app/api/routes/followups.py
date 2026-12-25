@@ -24,14 +24,14 @@ class FollowUpPatch(BaseModel):
 
 
 class HandoverPatch(BaseModel):
-    action: Literal["accept", "assign", "resolve"]
+    action: Literal["accept", "assign", "resolve", "reopen"]
     assignee_id: uuid.UUID | None = None
 
 
 @router.get("/follow-ups")
 async def list_follow_ups(ctx: Viewer, status: Literal["open", "done", "cancelled"] = "open"):
     rows = await ctx.db.execute(select(FollowUp, Lead).join(Lead, Lead.id == FollowUp.lead_id).where(
-        FollowUp.workspace_id == ctx.ws_id, FollowUp.status == status).order_by(FollowUp.due_at).limit(200))
+        FollowUp.workspace_id == ctx.ws_id, FollowUp.status == status, Lead.deleted_at.is_(None)).order_by(FollowUp.due_at).limit(200))
     return {"items": [out.follow_up(f, lead) for f, lead in rows]}
 
 
@@ -59,7 +59,7 @@ async def patch_follow_up(follow_up_id: uuid.UUID, body: FollowUpPatch, ctx: Age
 async def list_handovers(ctx: Viewer, status: Literal["active", "resolved"] = "active"):
     states = ["open", "accepted"] if status == "active" else ["resolved"]
     rows = await ctx.db.execute(select(HumanHandover, Lead).join(Lead, Lead.id == HumanHandover.lead_id).where(
-        HumanHandover.workspace_id == ctx.ws_id, HumanHandover.status.in_(states)).order_by(HumanHandover.due_at).limit(200))
+        HumanHandover.workspace_id == ctx.ws_id, HumanHandover.status.in_(states), Lead.deleted_at.is_(None)).order_by(HumanHandover.due_at).limit(200))
     return {"items": [out.handover(h, lead) for h, lead in rows]}
 
 
@@ -68,9 +68,12 @@ async def patch_handover(handover_id: uuid.UUID, body: HandoverPatch, ctx: Agent
     await lock_workspace(ctx.db, ctx.ws_id)
     row = await ctx.get(HumanHandover, handover_id, lock=True)
     lead = await ctx.db.get_one(Lead, row.lead_id)
-    if row.status == "resolved":
-        raise HTTPException(409, "This handover is already resolved.")
-    if body.action == "resolve":
+    if (row.status == "resolved") != (body.action == "reopen"):
+        raise HTTPException(409, "This handover is already resolved." if row.status == "resolved" else "This handover is still open.")
+    if body.action == "reopen":
+        row.status, row.resolved_at = "accepted" if row.assigned_to else "open", None
+        message = f"Handover reopened by {ctx.user.full_name}"
+    elif body.action == "resolve":
         row.status, row.resolved_at = "resolved", datetime.now(UTC)
         message = f"Handover resolved by {ctx.user.full_name}"
     else:

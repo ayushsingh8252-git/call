@@ -7,12 +7,9 @@ import { useState } from "react";
 import { HandoverCard } from "@/components/handover-card";
 import { Button, Empty, ErrorNote, Page, Panel, Skeleton, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
-import { cn, dateTime } from "@/lib/format";
+import { cn, dateTime, urgency } from "@/lib/format";
 import { useSession, useWorkspaceInfo } from "@/lib/session";
 import type { FollowUp, Handover } from "@/lib/types";
-
-/** Hot leads first. The sort is stable, so the earliest deadline still leads within each group. */
-const rank = (h: Handover) => { const i = ["HOT", "NEEDS_REVIEW", "WARM", "COLD"].indexOf(h.context.temperature ?? "COLD"); return i < 0 ? 3 : i; };
 
 export default function FollowUpsPage() {
   const qc = useQueryClient();
@@ -27,7 +24,7 @@ export default function FollowUpsPage() {
       <ErrorNote error={handovers.error ?? followUps.error ?? patch.error} className="mb-4" />
       <div className="grid items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
         <section aria-labelledby="handovers"><h2 id="handovers" className="heading mb-2.5 text-[14px]">Handovers from the AI</h2>
-          {!handovers.data ? <Skeleton /> : handovers.data.items.length ? <div className="space-y-4">{[...handovers.data.items].sort((a, b) => rank(a) - rank(b)).map((h) => <HandoverCard key={h.id} h={h} />)}</div> : <div className="rounded-lg border border-line bg-surface shadow-card"><Empty icon={PartyPopper} title={view === "open" ? "Nothing waiting for you" : "No resolved handovers"} /></div>}
+          {!handovers.data ? <Skeleton /> : handovers.data.items.length ? <div className="space-y-4">{[...handovers.data.items].sort((a, b) => urgency(a.context.temperature) - urgency(b.context.temperature)).map((h) => <HandoverCard key={h.id} h={h} />)}</div> : <div className="rounded-lg border border-line bg-surface shadow-card"><Empty icon={PartyPopper} title={view === "open" ? "Nothing waiting for you" : "No resolved handovers"} /></div>}
         </section>
         <section aria-labelledby="scheduled"><h2 id="scheduled" className="heading mb-2.5 text-[14px]">Scheduled follow-ups</h2>
           <Panel bodyClass="p-0 pt-0">{!followUps.data ? <Skeleton /> : followUps.data.items.length ? <ul className="divide-y divide-line">{followUps.data.items.map((f) => (

@@ -9,11 +9,9 @@ import { HandoverCard } from "@/components/handover-card";
 import { Avatar, Button, CallTag, Empty, ErrorNote, Facts, Field, Panel, Sheet, Skeleton, Tag, TEMPERATURE, TemperatureBadge } from "@/components/ui";
 import { Feed, RunControls, Track } from "@/components/workspace/operations";
 import { api } from "@/lib/api";
-import { cn, dateTime, duration, sourceLabel, words } from "@/lib/format";
+import { cn, dateTime, duration, LEAD_STATUSES, sourceLabel, words } from "@/lib/format";
 import { useSession, useWorkspaceInfo } from "@/lib/session";
 import type { LeadDetail } from "@/lib/types";
-
-const STATUSES = ["new", "qualified", "contacted", "human_follow_up", "won", "lost", "closed"];
 
 export default function LeadPage() {
   const { id } = useParams<{ id: string }>();
@@ -57,7 +55,7 @@ export default function LeadPage() {
           <Panel title="Customer">
             <Facts items={[["Phone", l.phone], ["Email", l.email], ["Interested in", l.service], ["Budget", l.budget], ["Location", l.location], ["Best time", l.preferred_contact_time], ["Source", sourceLabel(l.source)], ["Created", dateTime(l.created_at)]]} />
             <div className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-2 lg:grid-cols-1">
-              <Field label="Status"><select disabled={!editable} value={l.status} onChange={(e) => save.mutate({ method: "PATCH", body: { status: e.target.value } })}>{STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select></Field>
+              <Field label="Status"><select disabled={!editable} value={l.status} onChange={(e) => save.mutate({ method: "PATCH", body: { status: e.target.value } })}>{LEAD_STATUSES.map((s) => <option key={s} value={s}>{words(s)}</option>)}</select></Field>
               <Field label="Owner"><select disabled={!editable} value={l.owner_id ?? ""} onChange={(e) => save.mutate({ method: "PATCH", body: { owner_id: e.target.value || null } })}><option value="">Unassigned</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
             </div>
           </Panel>

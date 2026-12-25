@@ -13,7 +13,7 @@ const BUTTON = {
   danger: "border border-bad/35 bg-surface text-bad hover:bg-bad/8",
 };
 export type ButtonVariant = keyof typeof BUTTON;
-const buttonClass = (variant: ButtonVariant, className?: string) =>
+export const buttonClass = (variant: ButtonVariant, className?: string) =>
   cn("inline-flex min-h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 text-[13px] font-medium transition-colors disabled:opacity-45", BUTTON[variant], className);
 
 export function Button({ variant = "secondary", busy, className, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; busy?: boolean }) {
@@ -116,7 +116,7 @@ export const Skeleton = ({ rows = 4 }: { rows?: number }) => (
   </div>
 );
 
-export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Sheet({ open, onClose, title, tools, children }: { open: boolean; onClose: () => void; title: string; tools?: ReactNode; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -125,12 +125,12 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   }, [open]);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title} onClick={(e) => e.target === ref.current && onClose()}
-      className="m-0 ml-auto h-dvh max-h-none w-full max-w-xl bg-surface text-fg shadow-pop backdrop:bg-ink/25 open:animate-[word-in_.15s_ease-out]">
+      className="m-0 ml-auto h-dvh max-h-none w-full max-w-xl bg-surface text-fg shadow-pop backdrop:bg-ink/25 open:animate-[slide-in_.2s_cubic-bezier(.2,.8,.2,1)]">
       {open && (
         <div className="flex h-full flex-col">
           <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
             <h2 className="heading truncate text-[15px]">{title}</h2>
-            <Button variant="ghost" onClick={onClose} aria-label="Close" className="px-2"><X size={18} /></Button>
+            <div className="flex shrink-0 items-center gap-1">{tools}<Button variant="ghost" onClick={onClose} aria-label="Close" className="px-2"><X size={18} /></Button></div>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-6">{children}</div>
         </div>

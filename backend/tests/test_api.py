@@ -5,13 +5,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import Settings
 from app.core.logging import redact
-from app.database.models import FormKey, Integration, User
+from app.database.models import Enquiry, FormKey, Integration, Lead, User
 from app.database.session import transaction
 from app.events.publisher import publish
 from app.main import app
@@ -112,13 +112,35 @@ async def test_follow_ups_assignment_and_metrics(client):
     await client.call("POST", f"/leads/{r['lead_id']}/follow-ups", 422,
                       json={"title": "Send brochure", "due_at": due, "assignee_id": str(uuid.uuid4())})
     overview = await client.get("/overview")
-    m = overview["metrics"]
-    assert len(overview["daily"]) == 14 and overview["daily"][-1]["website"] == 1 and overview["median_seconds_to_qualify"] is None
-    assert (m["enquiries"], m["website_leads"], m["pending_follow_ups"], m["calls_initiated"]) == (1, 1, 1, 0)
+    assert len(overview["series"]) == 7 and overview["series"][-1]["website"] == 1 and overview["median_seconds_to_qualify"] is None
+    assert [s["count"] for s in overview["stages"]] == [1, 0, 0, 0, 0] and overview["enquiries_ever"] == 1
     await client.call("PATCH", f"/follow-ups/{f['id']}", json={"status": "done"})
     assert (await client.get("/follow-ups"))["items"] == []
     await client.call("PATCH", f"/leads/{r['lead_id']}", json={"status": "won", "owner_id": client.me["id"]})
     assert (await client.get("/leads?q=rahul"))["items"][0]["status"] == "won"
+
+
+async def test_dashboard_figures_match_the_lists_they_open(client, tx):
+    old = await client.submit()
+    new = await client.submit(email="p@example.com", phone="98765 43211", name="Priya Patel")
+    async with tx() as db:
+        for model, column in ((Lead, Lead.id), (Enquiry, Enquiry.lead_id)):
+            await db.execute(update(model).where(column == uuid.UUID(old["lead_id"])).values(created_at=datetime.now(UTC) - timedelta(days=8)))
+        await db.execute(update(Lead).where(Lead.id == uuid.UUID(new["lead_id"])).values(temperature="WARM"))
+    await client.call("PATCH", f"/leads/{new['lead_id']}", json={"status": "won"})
+    week = await client.get("/overview?days=7")
+    assert [(s["key"], s["count"], s["before"]) for s in week["stages"]] == [
+        ("leads", 1, 1), ("qualified", 1, 0), ("called", 0, 0), ("answered", 0, 0), ("won", 1, 0)]
+    for s in week["stages"]:
+        assert (await client.get(f"/leads?days=7&filter={s['filter']}"))["total"] == s["count"]
+    assert week["temperatures"] == {"WARM": 1}
+    assert (await client.get("/overview?days=30"))["stages"][0]["count"] == 2
+    today = await client.get("/overview?days=1")
+    assert today["unit"] == "hour" and len(today["series"]) == 24 and sum(x["website"] for x in today["series"]) == 1
+    busy = [x["at"][:10] for x in (await client.get("/overview?days=30"))["series"] if x["website"]]
+    assert len(busy) == 2
+    assert [x["name"] for x in (await client.get(f"/leads?day={busy[0]}"))["items"]] == ["Rahul Sharma"]
+    await client.get("/overview?days=0", expect=422)
 
 
 async def test_live_events_replay_in_order(client, other, tx):

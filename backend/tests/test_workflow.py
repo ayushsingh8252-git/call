@@ -74,6 +74,15 @@ async def test_full_call_to_handover(client, work):
     assert handover["reason_code"] == "strong_interest" and handover["context"]["transcript"]
     await client.call("PATCH", f"/handovers/{handover['id']}", json={"action": "accept"})
     assert (await client.get(f"/leads/{r['lead_id']}"))["owner_id"] == client.me["id"]
+    # A slip is undone without losing who had it.
+    await client.call("PATCH", f"/handovers/{handover['id']}", 409, json={"action": "reopen"})
+    await client.call("PATCH", f"/handovers/{handover['id']}", json={"action": "resolve"})
+    assert (await client.get("/handovers"))["items"] == []
+    back = await client.call("PATCH", f"/handovers/{handover['id']}", json={"action": "reopen"})
+    assert (back["status"], back["assigned_to"]) == ("accepted", client.me["id"])
+    # A deleted lead takes its work with it.
+    await client.call("DELETE", f"/leads/{r['lead_id']}", 204)
+    assert (await client.get("/handovers"))["items"] == [] and (await client.get("/status"))["needs_person"] == 0
 
 
 async def test_webhook_security_and_replay(client, work, tx):

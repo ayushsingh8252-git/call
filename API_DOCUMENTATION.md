@@ -61,7 +61,8 @@ The form key is visible in your page's source. It can only create enquiries.
 | `GET /api/workspace` | Viewer | Settings and members |
 | `PATCH /api/workspace` | Admin | Change the name or settings |
 | `POST /api/workspace/members` | Admin | Add a person |
-| `GET /api/status`, `/api/overview` | Viewer | Status bar and dashboard figures |
+| `GET /api/status` | Viewer | What is connected and running |
+| `GET /api/overview` | Viewer | Dashboard figures for the last `days` (1 is today), next to the period before |
 
 ### Try-it box
 
@@ -73,7 +74,7 @@ The form key is visible in your page's source. It can only create enquiries.
 | --- | --- | --- |
 | `GET /api/enquiries/form` | Viewer | Form configuration and consent wording |
 | `POST /api/enquiries` | Agent | Submit the workspace form. Needs `Idempotency-Key` |
-| `GET /api/leads` | Viewer | List. Parameters: `filter`, `q`, `limit`, `offset` |
+| `GET /api/leads` | Viewer | List. Parameters: `filter`, `q`, `days`, `day`, `limit`, `offset` |
 | `GET /api/leads/{id}` | Viewer | Lead with analysis, history, calls and handovers |
 | `PATCH /api/leads/{id}` | Agent | Edit details, status or owner |
 | `DELETE /api/leads/{id}` | Agent | Hide the lead (soft delete) |
@@ -113,7 +114,7 @@ Stream messages are `{"kind": "hello"}`, `{"kind": "ping"}` and `{"kind": "event
 | `GET /api/calls`, `/api/calls/{id}` | Viewer | Calls. The detail has the timeline and transcript |
 | `GET /api/calls/{id}/recording` | Agent | Audio, if Sarvam has it and recordings are enabled |
 | `GET /api/handovers` | Viewer | `status=active` or `resolved` |
-| `PATCH /api/handovers/{id}` | Agent | `accept`, `assign` or `resolve` |
+| `PATCH /api/handovers/{id}` | Agent | `accept`, `assign`, `resolve` or `reopen` |
 | `GET /api/follow-ups` | Viewer | `status=open`, `done` or `cancelled` |
 | `PATCH /api/follow-ups/{id}` | Agent | Change status, date or assignee |
 

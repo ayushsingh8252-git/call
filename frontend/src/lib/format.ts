@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import type { Temperature } from "./types";
 
 export const cn = (...v: ClassValue[]) => twMerge(clsx(v));
 export const words = (v: string) => { const s = v.replaceAll("_", " ").toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
@@ -25,3 +26,15 @@ export function took(from?: string, to?: string | null): string | null {
 
 export const duration = (s: number | null) => (s === null ? "—" : s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`);
 export const sourceLabel = (s: string) => ({ website_form: "Website", email: "Email", manual: "Manual" })[s] ?? words(s);
+
+export function due(iso: string, now = Date.now()): string {
+  const min = Math.round((new Date(iso).getTime() - now) / 60_000);
+  const n = Math.max(1, Math.abs(min));
+  const span = n < 60 ? `${n}m` : n < 1440 ? `${Math.round(n / 60)}h` : `${Math.round(n / 1440)}d`;
+  return min < 0 ? `${span} overdue` : `Due in ${span}`;
+}
+
+export const LEAD_STATUSES = ["new", "qualified", "contacted", "human_follow_up", "won", "lost", "closed"];
+
+/** Lower is sooner. Someone ready to buy comes before someone who is only looking. */
+export const urgency = (t: Temperature | null) => ({ HOT: 0, NEEDS_REVIEW: 1, WARM: 2, COLD: 3 })[t ?? "COLD"];

@@ -14,6 +14,7 @@ export function HandoverCard({ h, compact }: { h: Handover; compact?: boolean })
   const { me, can } = useSession();
   const members = useWorkspaceInfo().data?.members ?? [];
   const act = useMutation({ mutationFn: (body: object) => api(`/handovers/${h.id}`, { method: "PATCH", body }), onSettled: () => qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "static" }) });
+  const solo = compact && members.length < 2; // nobody to hand it to, so it is only ever done or not
   const late = h.status !== "resolved" && new Date(h.due_at).getTime() < Date.now();
   const mine = h.assigned_to === me.id && h.status === "accepted";
   const c = h.context.customer;
@@ -33,12 +34,13 @@ export function HandoverCard({ h, compact }: { h: Handover; compact?: boolean })
       {h.status !== "resolved" && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {can("agent") && <>
-            {!mine && <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ action: "accept" })}>Take over</Button>}
-            <Button disabled={act.isPending} onClick={() => act.mutate({ action: "resolve" })}>Mark resolved</Button>
-            <select aria-label="Assign to" value={h.assigned_to ?? ""} disabled={act.isPending} onChange={(e) => act.mutate({ action: "assign", assignee_id: e.target.value || null })} className="control w-auto py-1 text-[13px]"><option value="">Unassigned</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+            {!mine && !solo && <Button variant="primary" busy={act.isPending} onClick={() => act.mutate({ action: "accept" })}>Take over</Button>}
+            <Button variant={solo ? "primary" : "secondary"} disabled={act.isPending} onClick={() => act.mutate({ action: "resolve" })}>{solo ? "Done" : "Mark resolved"}</Button>
+            {!solo && <select aria-label="Assign to" value={h.assigned_to ?? ""} disabled={act.isPending} onChange={(e) => act.mutate({ action: "assign", assignee_id: e.target.value || null })} className="control w-auto py-1 text-[13px]"><option value="">Unassigned</option>{members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}
           </>}
           <span className={cn("text-[13px] sm:ml-auto", late ? "font-medium text-bad" : "text-mute")}>{late ? "Overdue since" : "Due"} {dateTime(h.due_at)}</span>
         </div>)}
+      {h.status === "resolved" && can("agent") && <Button className="mt-4" busy={act.isPending} onClick={() => act.mutate({ action: "reopen" })}>Reopen</Button>}
       <ErrorNote error={act.error} className="mt-3" />
     </article>
   );

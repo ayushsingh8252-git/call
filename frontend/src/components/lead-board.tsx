@@ -14,11 +14,11 @@ const COLUMNS: [string, string][] = [["new", "bg-line-strong"], ["qualified", "b
 type Data = { items: Lead[]; total: number };
 
 /** Leads by stage. Drag a card, or use the menu on it, to move it. */
-export function LeadBoard({ filter, q }: { filter: string; q: string }) {
+export function LeadBoard({ query, onPeek }: { query: string; onPeek: (id: string) => void }) {
   const qc = useQueryClient();
   const { can } = useSession();
-  const key = ["leads", "board", filter, q];
-  const { data, error, refetch } = useQuery({ queryKey: key, queryFn: () => api<Data>(`/leads?filter=${filter}&q=${encodeURIComponent(q)}&limit=100`) });
+  const key = ["leads", "board", query];
+  const { data, error, refetch } = useQuery({ queryKey: key, queryFn: () => api<Data>(`/leads?${query}&limit=100`) });
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const move = useMutation({
@@ -51,7 +51,7 @@ export function LeadBoard({ filter, q }: { filter: string; q: string }) {
                   <motion.li key={l.id} layout layoutId={l.id} transition={{ type: "spring", stiffness: 500, damping: 40 }}>
                     <div draggable={can("agent")} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", l.id); setTimeout(() => setDragging(l.id)); /* Chrome cancels a drag whose element changes during dragstart */ }} onDragEnd={() => { setDragging(null); setOver(null); }}
                       className={cn("relative rounded-md border border-line bg-surface p-3 transition-colors hover:border-line-strong", can("agent") && "cursor-grab active:cursor-grabbing", dragging === l.id && "opacity-40")}>
-                      <div className="flex items-start gap-2.5"><Avatar name={l.name ?? l.email ?? "?"} className="size-6 text-[10px]" /><div className="min-w-0 flex-1"><Link href={`/leads/${l.id}`} draggable={false} className="block truncate font-medium hover:underline">{l.name ?? l.email ?? l.public_id}</Link><p className="truncate text-[13px] text-mute">{l.service ?? "No service given"}</p></div></div>
+                      <div className="flex items-start gap-2.5"><Avatar name={l.name ?? l.email ?? "?"} className="size-6 text-[10px]" /><div className="min-w-0 flex-1"><Link href={`/leads/${l.id}`} draggable={false} onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); onPeek(l.id); } }} className="block truncate font-medium hover:underline">{l.name ?? l.email ?? l.public_id}</Link><p className="truncate text-[13px] text-mute">{l.service ?? "No service given"}</p></div></div>
                       {l.budget && <p className="mt-2.5 text-[13.5px]">{l.budget}{l.location ? `, ${l.location}` : ""}</p>}
                       <div className="mt-3 flex items-center justify-between gap-2"><TemperatureBadge value={l.temperature} /><span className="text-[12.5px] text-mute">{ago(l.created_at)}</span></div>
                       {can("agent") && <select aria-label={`Move ${l.name ?? l.public_id}`} value={l.status} onChange={(e) => move.mutate({ id: l.id, status: e.target.value })} className="control mt-2.5 py-1 text-[13px]">{COLUMNS.map(([s]) => <option key={s} value={s}>{words(s)}</option>)}</select>}

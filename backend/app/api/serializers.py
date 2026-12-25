@@ -63,7 +63,7 @@ def handover(x: m.HumanHandover, lead_row: m.Lead) -> dict[str, Any]:
 
 def follow_up(x: m.FollowUp, lead_row: m.Lead) -> dict[str, Any]:
     return {"id": str(x.id), "lead_id": str(x.lead_id), "lead": lead_row.public_id, "lead_name": lead_row.name,
-            "title": x.title, "note": x.note, "due_at": iso(x.due_at), "status": x.status, "assignee_id": sid(x.assignee_id),
+            "temperature": lead_row.temperature, "title": x.title, "note": x.note, "due_at": iso(x.due_at), "status": x.status, "assignee_id": sid(x.assignee_id),
             "completed_at": iso(x.completed_at)}
 
 
